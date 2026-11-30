@@ -7,4 +7,3 @@ imagePullSecrets:
 
 domain: website.sep.dev
 apexDomain: sep.dev
-wwwDomain: www.sep.dev
