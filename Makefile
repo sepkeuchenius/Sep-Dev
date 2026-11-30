@@ -1,21 +1,18 @@
-.PHONY: build push run
-NAME=sep-dev-website
+.PHONY: build push run builder
+IMAGE := ghcr.io/sepkeuchenius/sep-dev
+PLATFORMS := linux/amd64,linux/arm64
+BUILDER := sepdev
 
-build:
-	docker buildx build --platform "linux/arm64/v8"  -t registry.sep.dev/${NAME} --load .
+builder:
+	docker buildx inspect $(BUILDER) >/dev/null 2>&1 || docker buildx create --name $(BUILDER) --driver docker-container
+	docker buildx use $(BUILDER)
 
-push:
-	docker push registry.sep.dev/${NAME}
+build: builder
+	docker buildx build --builder $(BUILDER) --platform "$(PLATFORMS)" -t "$(IMAGE)" --output type=cacheonly .
+
+push: builder
+	docker buildx build --builder $(BUILDER) --platform "$(PLATFORMS)" -t "$(IMAGE)" --push .
 
 run:
-	docker run -p 3000:3000 registry.sep.dev/${NAME}
-
-yeet: build push
-
-
-deploy: yeet restart
-
-restart:
-	kubectl apply -f k8s/deploy.yaml
-	kubectl apply -f k8s/ingress.yaml
-	kubectl rollout restart deployment/${NAME} -n sep-dev
+	docker buildx build -t "$(IMAGE)" --load .
+	docker run --rm -p 3000:3000 "$(IMAGE)"

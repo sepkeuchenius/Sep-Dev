@@ -1,0 +1,10 @@
+name: sep-dev-website
+
+image: ghcr.io/sepkeuchenius/sep-dev
+imagePullPolicy: IfNotPresent
+imagePullSecrets:
+  - ghcr-pull
+
+domain: website.sep.dev
+apexDomain: sep.dev
+wwwDomain: www.sep.dev

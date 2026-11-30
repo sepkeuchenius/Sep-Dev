@@ -1,0 +1,38 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.name }}-cert
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: {{ .Values.name }}-tls
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.domain }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.name }}-sep-dev-cert
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: {{ .Values.name }}-sep-dev-tls
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.apexDomain }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.name }}-www-sep-dev-cert
+  namespace: {{ .Release.Namespace }}
+spec:
+  secretName: {{ .Values.name }}-www-sep-dev-tls
+  issuerRef:
+    name: letsencrypt
+    kind: ClusterIssuer
+  dnsNames:
+    - {{ .Values.wwwDomain }}

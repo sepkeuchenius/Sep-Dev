@@ -1,0 +1,127 @@
+name: Build and promote
+
+on:
+  push:
+    branches:
+      - master
+      - feature/makeover
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: sepdev-deploy
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            platform: linux/arm64
+          - arch: amd64
+            runner: ubuntu-24.04
+            platform: linux/amd64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: Build and push
+        shell: bash
+        run: |
+          docker buildx build \
+            --file Dockerfile \
+            --platform "${{ matrix.platform }}" \
+            --provenance=false \
+            --sbom=false \
+            --tag "ghcr.io/sepkeuchenius/sep-dev:${GITHUB_SHA}-${{ matrix.arch }}" \
+            --push \
+            .
+
+  promote:
+    name: Publish multi-arch image and update gitops
+    needs: build
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Log in to GHCR
+        shell: bash
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+
+      - name: Publish multi-arch manifest
+        shell: bash
+        run: |
+          docker buildx imagetools create \
+            --tag "ghcr.io/sepkeuchenius/sep-dev:${GITHUB_SHA}" \
+            "ghcr.io/sepkeuchenius/sep-dev:${GITHUB_SHA}-arm64" \
+            "ghcr.io/sepkeuchenius/sep-dev:${GITHUB_SHA}-amd64"
+
+      - name: Checkout gitops
+        uses: actions/checkout@v4
+        with:
+          repository: sepkeuchenius/gitops
+          ssh-key: ${{ secrets.GITOPS_DEPLOY_KEY }}
+          path: gitops
+          persist-credentials: true
+
+      - name: Pin the built version
+        shell: bash
+        run: |
+          python3 - << 'PY'
+          import os
+          from pathlib import Path
+          sha = os.environ["GITHUB_SHA"]
+          path = Path("gitops/applications/sepdev.yaml")
+          text = path.read_text()
+          image = f"ghcr.io/sepkeuchenius/sep-dev:{sha}"
+          lines = []
+          replaced_revision = False
+          replaced_image = False
+          for line in text.splitlines(keepends=True):
+              if not replaced_revision and line.startswith("    targetRevision:"):
+                  line = f"    targetRevision: {sha}\n"
+                  replaced_revision = True
+              stripped = line.strip()
+              if not replaced_image and stripped.startswith("value: ghcr.io/sepkeuchenius/sep-dev:"):
+                  indent = line[: len(line) - len(line.lstrip())]
+                  line = f"{indent}value: {image}\n"
+                  replaced_image = True
+              lines.append(line)
+          if not replaced_revision or not replaced_image:
+              raise SystemExit("sepdev.yaml is missing the chart revision or image pin")
+          path.write_text("".join(lines))
+          PY
+
+      - name: Push gitops
+        shell: bash
+        working-directory: gitops
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add applications/sepdev.yaml
+          if git diff --cached --quiet; then
+            echo "Gitops already pins this commit."
+            exit 0
+          fi
+          git commit -m "Promote sepdev ${GITHUB_SHA}"
+          git push origin HEAD
